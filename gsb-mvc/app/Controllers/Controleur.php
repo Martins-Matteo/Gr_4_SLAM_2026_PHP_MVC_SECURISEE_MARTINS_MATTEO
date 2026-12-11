@@ -183,6 +183,11 @@ class Controleur extends BaseController
         // LOG INFO : connexion reussie
         log_message('info', 'Connexion de {login} (profil {role})', ['login' => $login, 'role' => $utilisateur['role']]);
 
+        // SECURITE (variables de session) : un nouvel identifiant de session est
+        // genere a la connexion et l'ancien est detruit. Un identifiant impose
+        // avant la connexion (fixation de session) devient donc inutilisable.
+        session()->regenerate(true);
+
         // ouverture de la session
         session()->set([
             'id'     => $utilisateur['id'],
