@@ -33,6 +33,13 @@
                 <input type="password" id="mdp" name="mdp" required>
             </div>
 
+            <?php if (! empty($captcha)) : ?>
+                <div class="champ">
+                    <label for="captcha">Vérification : combien font <?= esc($captcha) ?> ?</label>
+                    <input type="text" id="captcha" name="captcha" inputmode="numeric" maxlength="2" required autocomplete="off">
+                </div>
+            <?php endif; ?>
+
             <button type="submit">Se connecter</button>
         </form>
     </div>

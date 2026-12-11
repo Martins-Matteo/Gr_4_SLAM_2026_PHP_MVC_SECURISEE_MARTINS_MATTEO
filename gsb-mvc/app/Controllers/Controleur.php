@@ -14,6 +14,11 @@ use CodeIgniter\Controller;
  */
 class Controleur extends BaseController
 {
+    // SECURITE (force brute / captcha) : seuils appliques a la connexion
+    private const ECHECS_CAPTCHA = 3;    // calcul de verification demande apres 3 echecs
+    private const ECHECS_BLOCAGE = 5;    // connexion bloquee apres 5 echecs...
+    private const DUREE_BLOCAGE  = 900;  // ...pendant 15 minutes (900 secondes)
+
     // =================================================================
     // CONTROLEUR FRONTAL
     // =================================================================
@@ -139,9 +144,19 @@ class Controleur extends BaseController
     /**
      * Affiche le formulaire de connexion.
      */
-    public function formulaireConnexion($erreur = '')
+    public function formulaireConnexion($erreur = '', $avecCaptcha = false)
     {
-        $data['erreur'] = $erreur;
+        $data['erreur']  = $erreur;
+        $data['captcha'] = '';
+
+        // SECURITE (captcha) : un calcul simple est tire au hasard et sa reponse
+        // est gardee dans la session (jamais envoyee au navigateur)
+        if ($avecCaptcha) {
+            $a = random_int(1, 9);
+            $b = random_int(1, 9);
+            session()->set('captcha', $a + $b);
+            $data['captcha'] = $a . ' + ' . $b;
+        }
 
         return view('vueConnexion', $data);
     }
@@ -157,6 +172,25 @@ class Controleur extends BaseController
         // controle de saisie : champs obligatoires
         if ($login === '' || $mdp === '') {
             return $this->formulaireConnexion('Le login et le mot de passe sont obligatoires.');
+        }
+
+        // SECURITE (force brute) : nombre d'echecs recents pour ce login depuis cette adresse IP,
+        // garde 15 minutes dans le cache de CodeIgniter (dossier writable/cache)
+        $cleEchecs = 'echecs_' . sha1(mb_strtolower($login) . '|' . $this->request->getIPAddress());
+        $echecs    = (int) cache($cleEchecs);
+
+        if ($echecs >= self::ECHECS_BLOCAGE) {
+            log_message('warning', 'Connexion bloquée (trop de tentatives) pour le login « {login} » depuis {ip}',
+                ['login' => $this->pourJournal($login), 'ip' => $this->request->getIPAddress()]);
+
+            return $this->formulaireConnexion('Trop de tentatives échouées. Réessayez dans 15 minutes.');
+        }
+
+        // SECURITE (captcha) : apres 3 echecs, le calcul de verification doit etre juste
+        if ($echecs >= self::ECHECS_CAPTCHA && ! $this->captchaValide()) {
+            $this->enregistrerEchec($cleEchecs, $echecs);
+
+            return $this->formulaireConnexion('Le résultat du calcul de vérification est incorrect.', true);
         }
 
         // acces au modele
@@ -177,8 +211,14 @@ class Controleur extends BaseController
             // LOG WARNING : echec de connexion (le mot de passe n'est jamais ecrit dans le journal)
             log_message('warning', 'Échec de connexion pour le login « {login} » depuis {ip}', ['login' => $this->pourJournal($login), 'ip' => $this->request->getIPAddress()]);
 
-            return $this->formulaireConnexion('Identifiants incorrects.');
+            // SECURITE (force brute) : l'echec est compte ; a partir du 3e, le calcul de verification s'affiche
+            $echecs = $this->enregistrerEchec($cleEchecs, $echecs);
+
+            return $this->formulaireConnexion('Identifiants incorrects.', $echecs >= self::ECHECS_CAPTCHA);
         }
+
+        // connexion reussie : le compteur d'echecs est remis a zero
+        cache()->delete($cleEchecs);
 
         // LOG INFO : connexion reussie
         log_message('info', 'Connexion de {login} (profil {role})', ['login' => $this->pourJournal($login), 'role' => $utilisateur['role']]);
@@ -206,6 +246,30 @@ class Controleur extends BaseController
         }
 
         return $this->accueil();
+    }
+
+    /**
+     * SECURITE (force brute) : ajoute un echec au compteur, conserve 15 minutes.
+     * @return int le nouveau nombre d'echecs
+     */
+    private function enregistrerEchec($cle, $echecs)
+    {
+        cache()->save($cle, $echecs + 1, self::DUREE_BLOCAGE);
+
+        return $echecs + 1;
+    }
+
+    /**
+     * SECURITE (captcha) : compare la reponse saisie au resultat garde en session.
+     * La reponse ne sert qu'une fois : elle est effacee apres la verification.
+     */
+    private function captchaValide()
+    {
+        $attendu = session()->get('captcha');
+        $saisi   = trim((string) $this->request->getPost('captcha'));
+        session()->remove('captcha');
+
+        return $attendu !== null && ctype_digit($saisi) && (int) $saisi === (int) $attendu;
     }
 
     /**
