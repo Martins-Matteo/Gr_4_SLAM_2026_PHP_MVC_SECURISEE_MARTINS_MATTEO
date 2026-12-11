@@ -1,0 +1,835 @@
+<?php
+// acces au controller parent pour l'heritage
+namespace App\Controllers;
+
+use CodeIgniter\Controller;
+
+/**
+ * Controleur de l'application GSB - Gestion des frais.
+ *
+ * - la fonction index() est le CONTROLEUR FRONTAL : elle analyse l'etat du
+ *   site (session, action demandee) et decide de la fonction a executer ;
+ * - les autres fonctions publiques forment le controleur principal : elles
+ *   appellent le Modele puis chargent la vue correspondante.
+ */
+class Controleur extends BaseController
+{
+    // =================================================================
+    // CONTROLEUR FRONTAL
+    // =================================================================
+    public function index()
+    {
+        $session = session();
+
+        // action demandee : par un formulaire (POST) ou par un lien (GET)
+        $action = $this->request->getPost('action') ?? $this->request->getGet('action') ?? '';
+
+        // ---------- pages accessibles sans etre connecte ----------
+        if ($action === 'connexion') {
+            return $this->connexion();
+        }
+
+        if ($action === 'mentions') {
+            return $this->mentions();
+        }
+
+        // ---------- utilisateur non connecte : formulaire de connexion ----------
+        if (! $session->get('id')) {
+            return $this->formulaireConnexion();
+        }
+
+        // ---------- utilisateur connecte ----------
+        $role = $session->get('role');
+
+        if ($action === 'deconnexion') {
+            return $this->deconnexion();
+        }
+
+        // ---------- actions reservees au visiteur medical ----------
+        $actionsVisiteur = [
+            'accueil', 'consulter', 'saisir', 'enregistrerForfait',
+            'ajouterHorsForfait', 'supprimerHorsForfait', 'cloturerFiche',
+        ];
+
+        // ---------- actions reservees au comptable ----------
+        $actionsComptable = ['comptable', 'comptableFiche', 'validerFiche', 'rembourserFiche'];
+
+        // ---------- actions reservees a l'administrateur ----------
+        $actionsAdmin = ['admin', 'adminFormulaire', 'adminEnregistrer', 'adminSupprimer'];
+
+        if (in_array($action, $actionsAdmin, true) && $role !== 'administrateur') {
+            return $this->refuserAction($action, $role);
+        }
+
+        if (in_array($action, $actionsVisiteur, true) && $role !== 'visiteur') {
+            return $this->refuserAction($action, $role);
+        }
+
+        if (in_array($action, $actionsComptable, true) && $role !== 'comptable') {
+            return $this->refuserAction($action, $role);
+        }
+
+        switch ($action) {
+            // --- visiteur medical ---
+            case 'consulter':
+                return $this->consulter();
+
+            case 'saisir':
+                return $this->saisir();
+
+            case 'enregistrerForfait':
+                return $this->enregistrerForfait();
+
+            case 'ajouterHorsForfait':
+                return $this->ajouterHorsForfait();
+
+            case 'supprimerHorsForfait':
+                return $this->supprimerHorsForfait();
+
+            case 'cloturerFiche':
+                return $this->cloturerFiche();
+
+            // --- comptable ---
+            case 'comptable':
+                return $this->comptable();
+
+            case 'comptableFiche':
+                return $this->comptableFiche();
+
+            case 'validerFiche':
+                return $this->validerFiche();
+
+            case 'rembourserFiche':
+                return $this->rembourserFiche();
+
+            // --- administrateur ---
+            case 'admin':
+                return $this->admin();
+
+            case 'adminFormulaire':
+                return $this->adminFormulaire();
+
+            case 'adminEnregistrer':
+                return $this->adminEnregistrer();
+
+            case 'adminSupprimer':
+                return $this->adminSupprimer();
+
+            // --- page d'accueil selon le role ---
+            default:
+                if ($role === 'comptable') {
+                    return $this->comptable();
+                }
+
+                if ($role === 'administrateur') {
+                    return $this->admin();
+                }
+
+                return $this->accueil();
+        }
+    }
+    // ---------------------------
+    // fin du controleur frontal
+    // ---------------------------
+
+    // =================================================================
+    // CONNEXION / DECONNEXION
+    // =================================================================
+
+    /**
+     * Affiche le formulaire de connexion.
+     */
+    public function formulaireConnexion($erreur = '')
+    {
+        $data['erreur'] = $erreur;
+
+        return view('vueConnexion', $data);
+    }
+
+    /**
+     * Verifie les identifiants saisis et ouvre la session.
+     */
+    public function connexion()
+    {
+        $login = trim((string) $this->request->getPost('login'));
+        $mdp   = (string) $this->request->getPost('mdp');
+
+        // controle de saisie : champs obligatoires
+        if ($login === '' || $mdp === '') {
+            return $this->formulaireConnexion('Le login et le mot de passe sont obligatoires.');
+        }
+
+        // acces au modele
+        $Modele = new \App\Models\Modele();
+
+        // appel d'une fonction du modele
+        try {
+            $utilisateur = $Modele->getUtilisateurParLogin($login);
+        } catch (\CodeIgniter\Database\Exceptions\DatabaseException $e) {
+            // LOG EMERGENCY : sans base de donnees, plus personne ne peut utiliser l'application
+            log_message('emergency', 'Base de données inaccessible, application inutilisable : {erreur}', ['erreur' => $e->getMessage()]);
+
+            return $this->formulaireConnexion('Le service est momentanément indisponible. Réessayez plus tard.');
+        }
+
+        // identifiants incorrects
+        if ($utilisateur === null || ! $this->motDePasseValide($mdp, $utilisateur['mdp'])) {
+            // LOG WARNING : echec de connexion (le mot de passe n'est jamais ecrit dans le journal)
+            log_message('warning', 'Échec de connexion pour le login « {login} » depuis {ip}', ['login' => $login, 'ip' => $this->request->getIPAddress()]);
+
+            return $this->formulaireConnexion('Identifiants incorrects.');
+        }
+
+        // LOG INFO : connexion reussie
+        log_message('info', 'Connexion de {login} (profil {role})', ['login' => $login, 'role' => $utilisateur['role']]);
+
+        // ouverture de la session
+        session()->set([
+            'id'     => $utilisateur['id'],
+            'nom'    => $utilisateur['nom'],
+            'prenom' => $utilisateur['prenom'],
+            'role'   => $utilisateur['role'],
+        ]);
+
+        // chaque profil arrive sur son propre espace
+        if ($utilisateur['role'] === 'comptable') {
+            return $this->comptable();
+        }
+
+        if ($utilisateur['role'] === 'administrateur') {
+            return $this->admin();
+        }
+
+        return $this->accueil();
+    }
+
+    /**
+     * Compare le mot de passe saisi avec celui enregistre en base.
+     * Les mots de passe sont normalement haches (password_hash) ; la
+     * comparaison directe reste possible pour les anciens comptes de test.
+     */
+    private function motDePasseValide($mdpSaisi, $mdpEnBase)
+    {
+        if (password_verify($mdpSaisi, $mdpEnBase)) {
+            return true;
+        }
+
+        return hash_equals($mdpEnBase, $mdpSaisi);
+    }
+
+    /**
+     * Ferme la session et revient au formulaire de connexion.
+     */
+    public function deconnexion()
+    {
+        session()->destroy();
+
+        return $this->formulaireConnexion();
+    }
+
+    // =================================================================
+    // ACCUEIL
+    // =================================================================
+
+    /**
+     * Affiche l'accueil du visiteur : etat et total de la fiche du mois choisi.
+     */
+    public function accueil()
+    {
+        $idVisiteur = session()->get('id');
+        $mois       = $this->moisDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        $donnees = [
+            'fiche'         => $Modele->getFicheFrais($idVisiteur, $mois),
+            'lignesForfait' => $Modele->getLignesForfait($idVisiteur, $mois),
+            'lignesHors'    => $Modele->getLignesHorsForfait($idVisiteur, $mois),
+            'moisListe'     => $Modele->getMoisDisponibles($idVisiteur),
+        ];
+
+        // jeu de donnees transmis a la vue
+        $data['resultat'] = $donnees;
+        $data['mois']     = $mois;
+        $data['total']    = $this->calculerTotal($donnees['lignesForfait'], $donnees['lignesHors']);
+
+        return view('vueAccueil', $data);
+    }
+
+    // =================================================================
+    // CAS D'UTILISATION : CONSULTER FICHE DE FRAIS
+    // =================================================================
+    public function consulter()
+    {
+        $idVisiteur = session()->get('id');
+        $mois       = $this->moisDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        $donnees = [
+            'fiche'         => $Modele->getFicheFrais($idVisiteur, $mois),
+            'lignesForfait' => $Modele->getLignesForfait($idVisiteur, $mois),
+            'lignesHors'    => $Modele->getLignesHorsForfait($idVisiteur, $mois),
+            'moisListe'     => $Modele->getMoisDisponibles($idVisiteur),
+        ];
+
+        $data['resultat'] = $donnees;
+        $data['mois']     = $mois;
+        $data['total']    = $this->calculerTotal($donnees['lignesForfait'], $donnees['lignesHors']);
+
+        return view('vueConsulter', $data);
+    }
+
+    // =================================================================
+    // CAS D'UTILISATION : SAISIR FICHE DE FRAIS
+    // =================================================================
+
+    /**
+     * Affiche le formulaire de saisie du mois choisi.
+     * La fiche du mois est creee automatiquement si elle n'existe pas encore.
+     */
+    public function saisir($message = '', $erreur = '')
+    {
+        $idVisiteur = session()->get('id');
+        $mois       = $this->moisDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null) {
+            try {
+                $Modele->creerFicheFrais($idVisiteur, $mois);
+                $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+            } catch (\Throwable $e) {
+                $fiche = null;
+                $cause = $e->getMessage();
+            }
+
+            if ($fiche === null) {
+                // LOG CRITICAL : la saisie des frais est impossible pour ce visiteur
+                log_message('critical', 'Création impossible de la fiche {mois} du visiteur {id} : {cause}',
+                    ['mois' => $mois, 'id' => $idVisiteur, 'cause' => $cause ?? 'la transaction a échoué (erreur SQL détaillée juste avant dans le journal)']);
+
+                return view('vueMessage', ['message' => "La fiche du mois n'a pas pu être créée. Réessayez plus tard ou contactez l'administrateur."]);
+            }
+        }
+
+        $donnees = [
+            'fiche'         => $fiche,
+            'lignesForfait' => $Modele->getLignesForfait($idVisiteur, $mois),
+            'lignesHors'    => $Modele->getLignesHorsForfait($idVisiteur, $mois),
+            'moisListe'     => $Modele->getMoisDisponibles($idVisiteur),
+        ];
+
+        $data['resultat'] = $donnees;
+        $data['mois']     = $mois;
+        $data['total']    = $this->calculerTotal($donnees['lignesForfait'], $donnees['lignesHors']);
+        $data['message']  = $message;
+        $data['erreur']   = $erreur;
+
+        return view('vueSaisie', $data);
+    }
+
+    /**
+     * Enregistre les quantites des frais forfaitises.
+     */
+    public function enregistrerForfait()
+    {
+        $idVisiteur = session()->get('id');
+        $mois       = $this->moisDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        // la fiche doit exister et etre encore modifiable (etat CR)
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null || $fiche['idEtat'] !== 'CR') {
+            // LOG ERROR : modification d'une fiche qui n'est plus en cours de saisie (refusee)
+            log_message('error', 'Modification refusée : fiche {mois} du visiteur {id} à l\'état {etat}',
+                ['mois' => $mois, 'id' => $idVisiteur, 'etat' => $fiche['idEtat'] ?? 'inexistante']);
+
+            return $this->saisir('', "Cette fiche n'est plus modifiable.");
+        }
+
+        $quantites = $this->request->getPost('quantite');
+
+        if (! is_array($quantites)) {
+            $quantites = [];
+        }
+
+        // controle de saisie : entiers positifs ou nuls
+        foreach ($quantites as $idFrais => $quantite) {
+            if (! ctype_digit((string) $quantite)) {
+                return $this->saisir('', 'Les quantités doivent être des nombres entiers positifs ou nuls.');
+            }
+        }
+
+        // LOG DEBUG : valeurs recues, utiles pour mettre au point le calcul des frais
+        log_message('debug', 'Quantités forfait reçues pour {id} / {mois} : {quantites}',
+            ['id' => $idVisiteur, 'mois' => $mois, 'quantites' => json_encode($quantites)]);
+
+        foreach ($quantites as $idFrais => $quantite) {
+            $Modele->majQuantiteForfait($idVisiteur, $mois, $idFrais, (int) $quantite);
+        }
+
+        $Modele->majFiche($idVisiteur, $mois);
+
+        return $this->saisir('Les frais forfaitisés ont été enregistrés.');
+    }
+
+    /**
+     * Ajoute un frais hors forfait apres controle des saisies.
+     */
+    public function ajouterHorsForfait()
+    {
+        $idVisiteur = session()->get('id');
+        $mois       = $this->moisDemande();
+
+        $libelle = trim((string) $this->request->getPost('libelle'));
+        $date    = trim((string) $this->request->getPost('date'));
+        $montant = str_replace(',', '.', trim((string) $this->request->getPost('montant')));
+
+        $Modele = new \App\Models\Modele();
+
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null || $fiche['idEtat'] !== 'CR') {
+            return $this->saisir('', "Cette fiche n'est plus modifiable.");
+        }
+
+        // controle de saisie : libelle
+        if ($libelle === '' || mb_strlen($libelle) > 100) {
+            return $this->saisir('', 'Le libellé est obligatoire (100 caractères maximum).');
+        }
+
+        // controle de saisie : date valide, ni dans le futur, ni vieille de plus d'un an
+        $dateSaisie = \DateTime::createFromFormat('Y-m-d', $date);
+
+        if ($dateSaisie === false
+            || $dateSaisie > new \DateTime()
+            || $dateSaisie < (new \DateTime())->modify('-1 year')) {
+            return $this->saisir('', 'La date est invalide : elle doit dater de moins d\'un an et ne pas être dans le futur.');
+        }
+
+        // controle de saisie : montant numerique strictement positif
+        if (! is_numeric($montant) || (float) $montant <= 0) {
+            return $this->saisir('', 'Le montant doit être un nombre supérieur à 0.');
+        }
+
+        $Modele->ajouterHorsForfait($idVisiteur, $mois, $libelle, $date, (float) $montant);
+        $Modele->majFiche($idVisiteur, $mois);
+
+        return $this->saisir('Le frais hors forfait a été ajouté.');
+    }
+
+    /**
+     * Supprime un frais hors forfait de la fiche en cours de saisie.
+     */
+    public function supprimerHorsForfait()
+    {
+        $idVisiteur = session()->get('id');
+        $mois       = $this->moisDemande();
+        $id         = (int) $this->request->getPost('id');
+
+        $Modele = new \App\Models\Modele();
+
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null || $fiche['idEtat'] !== 'CR') {
+            return $this->saisir('', "Cette fiche n'est plus modifiable.");
+        }
+
+        $nb = $Modele->supprimerHorsForfait($id, $idVisiteur);
+        $Modele->majFiche($idVisiteur, $mois);
+
+        if ($nb === 0) {
+            return $this->saisir('', 'Ce frais hors forfait est introuvable.');
+        }
+
+        // LOG NOTICE : suppression d'une donnee (evenement normal mais a tracer)
+        log_message('notice', 'Frais hors forfait n° {num} supprimé par le visiteur {id} (fiche {mois})',
+            ['num' => $id, 'id' => $idVisiteur, 'mois' => $mois]);
+
+        return $this->saisir('Le frais hors forfait a été supprimé.');
+    }
+
+    // =================================================================
+    // CAS D'UTILISATION : CLOTURER SA FICHE (VISITEUR)
+    // =================================================================
+
+    /**
+     * Le visiteur cloture sa fiche du mois : elle passe de l'etat
+     * "saisie en cours" (CR) a l'etat "saisie cloturee" (CL) et n'est
+     * plus modifiable. Elle devient alors visible du comptable.
+     */
+    public function cloturerFiche()
+    {
+        $idVisiteur = session()->get('id');
+        $mois       = $this->moisDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null || $fiche['idEtat'] !== 'CR') {
+            return $this->saisir('', 'Cette fiche ne peut plus être clôturée.');
+        }
+
+        $Modele->majFiche($idVisiteur, $mois);
+        $Modele->changerEtat($idVisiteur, $mois, 'CL');
+
+        return $this->saisir('La fiche a été clôturée et transmise au service comptable.');
+    }
+
+    // =================================================================
+    // ESPACE COMPTABLE
+    // =================================================================
+
+    /**
+     * Liste des fiches de frais de tous les visiteurs, avec filtres
+     * par visiteur et par etat.
+     */
+    public function comptable($message = '', $erreur = '')
+    {
+        $Modele = new \App\Models\Modele();
+
+        $idVisiteur = (string) ($this->request->getGet('visiteur') ?? '');
+        $idEtat     = (string) ($this->request->getGet('etat') ?? '');
+
+        $donnees = [
+            'fiches'    => $Modele->getFiches($idVisiteur, $idEtat),
+            'visiteurs' => $Modele->getVisiteurs(),
+            'etats'     => $Modele->getEtats(),
+        ];
+
+        $data['resultat']   = $donnees;
+        $data['idVisiteur'] = $idVisiteur;
+        $data['idEtat']     = $idEtat;
+        $data['message']    = $message;
+        $data['erreur']     = $erreur;
+
+        return view('vueComptable', $data);
+    }
+
+    /**
+     * Detail d'une fiche de frais d'un visiteur, avec les actions
+     * de validation et de mise en remboursement.
+     */
+    public function comptableFiche($message = '', $erreur = '')
+    {
+        $idVisiteur = (string) ($this->request->getPost('visiteur') ?? $this->request->getGet('visiteur') ?? '');
+        $mois       = $this->moisDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null) {
+            return $this->comptable('', 'Cette fiche de frais est introuvable.');
+        }
+
+        $donnees = [
+            'visiteur'      => $Modele->getVisiteur($idVisiteur),
+            'fiche'         => $fiche,
+            'lignesForfait' => $Modele->getLignesForfait($idVisiteur, $mois),
+            'lignesHors'    => $Modele->getLignesHorsForfait($idVisiteur, $mois),
+        ];
+
+        $data['resultat']   = $donnees;
+        $data['idVisiteur'] = $idVisiteur;
+        $data['mois']       = $mois;
+        $data['total']      = $this->calculerTotal($donnees['lignesForfait'], $donnees['lignesHors']);
+        $data['message']    = $message;
+        $data['erreur']     = $erreur;
+
+        return view('vueComptableFiche', $data);
+    }
+
+    /**
+     * Validation d'une fiche cloturee : le comptable enregistre le montant
+     * valide et le nombre de justificatifs retenus, la fiche passe a l'etat
+     * "validee et mise en paiement" (VA).
+     */
+    public function validerFiche()
+    {
+        $idVisiteur = (string) $this->request->getPost('visiteur');
+        $mois       = $this->moisDemande();
+
+        $montant = str_replace(',', '.', trim((string) $this->request->getPost('montantValide')));
+        $nbJust  = trim((string) $this->request->getPost('nbJustificatifs'));
+
+        $Modele = new \App\Models\Modele();
+
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null || $fiche['idEtat'] !== 'CL') {
+            return $this->comptableFiche('', 'Seule une fiche clôturée peut être validée.');
+        }
+
+        // controles de saisie
+        if (! is_numeric($montant) || (float) $montant < 0) {
+            return $this->comptableFiche('', 'Le montant validé doit être un nombre positif.');
+        }
+
+        if (! ctype_digit($nbJust)) {
+            return $this->comptableFiche('', 'Le nombre de justificatifs doit être un entier positif ou nul.');
+        }
+
+        $Modele->majEtatFiche($idVisiteur, $mois, 'VA', (float) $montant, (int) $nbJust);
+
+        return $this->comptableFiche('La fiche a été validée et mise en paiement.');
+    }
+
+    /**
+     * Une fiche validee passe a l'etat "remboursee" (RB) une fois le
+     * virement effectue.
+     */
+    public function rembourserFiche()
+    {
+        $idVisiteur = (string) $this->request->getPost('visiteur');
+        $mois       = $this->moisDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        $fiche = $Modele->getFicheFrais($idVisiteur, $mois);
+
+        if ($fiche === null || $fiche['idEtat'] !== 'VA') {
+            return $this->comptableFiche('', 'Seule une fiche validée peut être marquée comme remboursée.');
+        }
+
+        $Modele->changerEtat($idVisiteur, $mois, 'RB');
+
+        return $this->comptableFiche('La fiche a été marquée comme remboursée.');
+    }
+
+    // =================================================================
+    // ESPACE ADMINISTRATEUR : GESTION DES COMPTES
+    // =================================================================
+
+    /**
+     * Liste des comptes du type demande (visiteur, comptable ou
+     * administrateur), avec le formulaire de creation ou de modification.
+     */
+    public function admin($message = '', $erreur = '', $compte = null)
+    {
+        $type = $this->typeDemande();
+
+        $Modele = new \App\Models\Modele();
+
+        $donnees = [
+            'comptes' => $Modele->getComptes($type),
+            'types'   => [
+                'visiteur'       => 'Visiteurs médicaux',
+                'comptable'      => 'Comptables',
+                'administrateur' => 'Administrateurs',
+            ],
+        ];
+
+        $data['resultat'] = $donnees;
+        $data['type']     = $type;
+        $data['compte']   = $compte;
+        $data['message']  = $message;
+        $data['erreur']   = $erreur;
+
+        return view('vueAdmin', $data);
+    }
+
+    /**
+     * Charge un compte existant dans le formulaire de modification.
+     */
+    public function adminFormulaire()
+    {
+        $type = $this->typeDemande();
+        $id   = (string) ($this->request->getGet('compte') ?? '');
+
+        $Modele = new \App\Models\Modele();
+        $compte = $Modele->getCompte($type, $id);
+
+        if ($compte === null) {
+            return $this->admin('', 'Ce compte est introuvable.');
+        }
+
+        // marque le formulaire comme une modification
+        $compte['idOrigine'] = $compte['id'];
+
+        return $this->admin('', '', $compte);
+    }
+
+    /**
+     * Creation ou modification d'un compte, apres controle des saisies.
+     */
+    public function adminEnregistrer()
+    {
+        $type      = $this->typeDemande();
+        $idOrigine = trim((string) $this->request->getPost('idOrigine'));
+
+        $donnees = [
+            'id'           => trim((string) $this->request->getPost('id')),
+            'nom'          => trim((string) $this->request->getPost('nom')),
+            'prenom'       => trim((string) $this->request->getPost('prenom')),
+            'login'        => trim((string) $this->request->getPost('login')),
+            'mdp'          => (string) $this->request->getPost('mdp'),
+            'adresse'      => trim((string) $this->request->getPost('adresse')),
+            'cp'           => trim((string) $this->request->getPost('cp')),
+            'ville'        => trim((string) $this->request->getPost('ville')),
+            'dateEmbauche' => trim((string) $this->request->getPost('dateEmbauche')),
+        ];
+
+        // ---------- controles de saisie ----------
+        foreach (['id', 'nom', 'prenom', 'login', 'adresse', 'cp', 'ville', 'dateEmbauche'] as $champ) {
+            if ($donnees[$champ] === '') {
+                return $this->admin('', 'Tous les champs sont obligatoires, sauf le mot de passe lors d\'une modification.', $donnees);
+            }
+        }
+
+        if (mb_strlen($donnees['id']) > 4) {
+            return $this->admin('', "L'identifiant ne peut pas dépasser 4 caractères.", $donnees);
+        }
+
+        if (mb_strlen($donnees['login']) > 20) {
+            return $this->admin('', 'Le login ne peut pas dépasser 20 caractères.', $donnees);
+        }
+
+        if (! preg_match('/^[0-9]{5}$/', $donnees['cp'])) {
+            return $this->admin('', 'Le code postal doit comporter 5 chiffres.', $donnees);
+        }
+
+        if (\DateTime::createFromFormat('Y-m-d', $donnees['dateEmbauche']) === false) {
+            return $this->admin('', "La date d'embauche est invalide.", $donnees);
+        }
+
+        if ($idOrigine === '' && $donnees['mdp'] === '') {
+            return $this->admin('', 'Le mot de passe est obligatoire à la création d\'un compte.', $donnees);
+        }
+
+        $Modele = new \App\Models\Modele();
+
+        try {
+            if ($idOrigine === '') {
+                $Modele->creerCompte($type, $donnees);
+                $message = 'Le compte a été créé.';
+            } else {
+                $Modele->modifierCompte($type, $idOrigine, $donnees);
+                $message = 'Le compte a été modifié.';
+            }
+        } catch (\Throwable $e) {
+            return $this->admin('', 'Enregistrement impossible : cet identifiant ou ce login est déjà utilisé.', $donnees);
+        }
+
+        return $this->admin($message);
+    }
+
+    /**
+     * Suppression d'un compte.
+     */
+    public function adminSupprimer()
+    {
+        $type = $this->typeDemande();
+        $id   = (string) $this->request->getPost('compte');
+
+        // un administrateur ne peut pas supprimer son propre compte
+        if ($type === 'administrateur' && $id === session()->get('id')) {
+            return $this->admin('', 'Vous ne pouvez pas supprimer votre propre compte.');
+        }
+
+        $Modele = new \App\Models\Modele();
+
+        try {
+            $nb = $Modele->supprimerCompte($type, $id);
+        } catch (\Throwable $e) {
+            return $this->admin('', 'Suppression impossible : des données liées existent encore.');
+        }
+
+        if ($nb === 0) {
+            return $this->admin('', 'Ce compte est introuvable.');
+        }
+
+        return $this->admin('Le compte a été supprimé.');
+    }
+
+    // =================================================================
+    // PAGES DIVERSES
+    // =================================================================
+    public function mentions()
+    {
+        return view('vueMentions');
+    }
+
+    /**
+     * Page affichee lorsqu'un utilisateur demande une action qui ne
+     * correspond pas a son profil.
+     */
+    public function accesRefuse($message = "Cette page n'est pas accessible avec votre profil.")
+    {
+        $data['message'] = $message;
+
+        return view('vueMessage', $data);
+    }
+
+    /**
+     * Refuse une action reservee a un autre profil et la trace dans le journal.
+     * Depuis l'interface, ce cas ne peut pas arriver : il signale une adresse
+     * modifiee a la main, donc une tentative d'acces a verifier rapidement.
+     */
+    private function refuserAction($action, $role)
+    {
+        // LOG ALERT : tentative d'acces a une fonction d'un autre profil
+        log_message('alert', 'Tentative d\'accès refusée : action « {action} » demandée par {id} (profil {role}) depuis {ip}',
+            ['action' => $action, 'id' => session()->get('id'), 'role' => $role, 'ip' => $this->request->getIPAddress()]);
+
+        return $this->accesRefuse();
+    }
+
+    // =================================================================
+    // FONCTIONS UTILITAIRES DU CONTROLEUR
+    // =================================================================
+
+    /**
+     * Renvoie le mois demande (format AAAAMM) apres controle,
+     * ou le mois courant si aucun mois valide n'est transmis.
+     */
+    private function moisDemande()
+    {
+        $mois = $this->request->getPost('mois') ?? $this->request->getGet('mois') ?? '';
+
+        if (preg_match('/^[0-9]{4}(0[1-9]|1[0-2])$/', (string) $mois)) {
+            return (string) $mois;
+        }
+
+        return date('Ym');
+    }
+
+    /**
+     * Renvoie le type de compte demande dans l'espace administrateur,
+     * apres controle : visiteur par defaut.
+     */
+    private function typeDemande()
+    {
+        $type = $this->request->getPost('type') ?? $this->request->getGet('type') ?? '';
+
+        if (in_array($type, ['visiteur', 'comptable', 'administrateur'], true)) {
+            return $type;
+        }
+
+        return 'visiteur';
+    }
+
+    /**
+     * Calcule le total d'une fiche : frais forfaitises + frais hors forfait.
+     */
+    private function calculerTotal($lignesForfait, $lignesHors)
+    {
+        $total = 0.0;
+
+        foreach ($lignesForfait as $ligne) {
+            $total += (float) $ligne['total'];
+        }
+
+        foreach ($lignesHors as $ligne) {
+            $total += (float) $ligne['montant'];
+        }
+
+        return $total;
+    }
+}
