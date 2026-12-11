@@ -78,7 +78,9 @@ class Filters extends BaseFilters
         ],
         'after' => [
             // 'honeypot',
-            // 'secureheaders',
+            // SECURITE : ajoute les en-tetes HTTP de securite a chaque reponse
+            // (X-Frame-Options contre le clickjacking, X-Content-Type-Options, Referrer-Policy...)
+            'secureheaders',
         ],
     ];
 
