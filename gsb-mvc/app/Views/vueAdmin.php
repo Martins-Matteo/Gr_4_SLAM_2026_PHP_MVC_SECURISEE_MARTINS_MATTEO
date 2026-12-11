@@ -65,7 +65,8 @@ echo view('templates/entete', ['titrePage' => 'Administration des comptes', 'men
                 <label for="mdp">
                     Mot de passe<?= $modification ? ' (laisser vide pour le conserver)' : '' ?>
                 </label>
-                <input type="password" id="mdp" name="mdp" <?= $modification ? '' : 'required' ?>>
+                <input type="password" id="mdp" name="mdp" minlength="12" autocomplete="new-password" <?= $modification ? '' : 'required' ?>>
+                <small>12 caractères minimum, avec une majuscule, une minuscule, un chiffre et un caractère spécial.</small>
             </div>
             <div class="champ">
                 <label for="dateEmbauche">Date d'embauche</label>

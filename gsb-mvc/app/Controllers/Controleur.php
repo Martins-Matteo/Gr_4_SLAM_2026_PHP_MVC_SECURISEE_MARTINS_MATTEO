@@ -220,6 +220,20 @@ class Controleur extends BaseController
     }
 
     /**
+     * SECURITE (controle des mots de passe) : verifie qu'un nouveau mot de passe
+     * est robuste : au moins 12 caracteres, avec une majuscule, une minuscule,
+     * un chiffre et un caractere special (recommandations de l'ANSSI / CNIL).
+     */
+    private function motDePasseRobuste($mdp)
+    {
+        return mb_strlen($mdp) >= 12
+            && preg_match('/[A-Z]/', $mdp)
+            && preg_match('/[a-z]/', $mdp)
+            && preg_match('/[0-9]/', $mdp)
+            && preg_match('/[^A-Za-z0-9]/', $mdp);
+    }
+
+    /**
      * Compare le mot de passe saisi avec l'empreinte enregistree en base.
      * SECURITE (hachage) : seuls les mots de passe haches avec password_hash()
      * (algorithme bcrypt) sont acceptes. L'ancienne comparaison en clair a ete
@@ -715,6 +729,11 @@ class Controleur extends BaseController
 
         if ($idOrigine === '' && $donnees['mdp'] === '') {
             return $this->admin('', 'Le mot de passe est obligatoire à la création d\'un compte.', $donnees);
+        }
+
+        // SECURITE (controle des mots de passe) : un mot de passe faible est refuse
+        if ($donnees['mdp'] !== '' && ! $this->motDePasseRobuste($donnees['mdp'])) {
+            return $this->admin('', 'Le mot de passe doit contenir au moins 12 caractères, dont une majuscule, une minuscule, un chiffre et un caractère spécial.', $donnees);
         }
 
         $Modele = new \App\Models\Modele();
