@@ -175,13 +175,13 @@ class Controleur extends BaseController
         // identifiants incorrects
         if ($utilisateur === null || ! $this->motDePasseValide($mdp, $utilisateur['mdp'])) {
             // LOG WARNING : echec de connexion (le mot de passe n'est jamais ecrit dans le journal)
-            log_message('warning', 'Échec de connexion pour le login « {login} » depuis {ip}', ['login' => $login, 'ip' => $this->request->getIPAddress()]);
+            log_message('warning', 'Échec de connexion pour le login « {login} » depuis {ip}', ['login' => $this->pourJournal($login), 'ip' => $this->request->getIPAddress()]);
 
             return $this->formulaireConnexion('Identifiants incorrects.');
         }
 
         // LOG INFO : connexion reussie
-        log_message('info', 'Connexion de {login} (profil {role})', ['login' => $login, 'role' => $utilisateur['role']]);
+        log_message('info', 'Connexion de {login} (profil {role})', ['login' => $this->pourJournal($login), 'role' => $utilisateur['role']]);
 
         // SECURITE (variables de session) : un nouvel identifiant de session est
         // genere a la connexion et l'ancien est detruit. Un identifiant impose
@@ -206,6 +206,17 @@ class Controleur extends BaseController
         }
 
         return $this->accueil();
+    }
+
+    /**
+     * SECURITE (CRLF) : prepare une valeur saisie par l'utilisateur avant de
+     * l'ecrire dans le journal. Les retours a la ligne (\r, \n) et les autres
+     * caracteres de controle sont remplaces par un espace : un login comme
+     * "x\r\nCRITICAL - ..." ne peut plus creer une fausse ligne dans le journal.
+     */
+    private function pourJournal($valeur)
+    {
+        return preg_replace('/[\x00-\x1F\x7F]/u', ' ', (string) $valeur);
     }
 
     /**
