@@ -1,14 +1,14 @@
-# GSB — Gestion des frais (PHP MVC, CodeIgniter 4)
+# GSB — Gestion des frais (PHP MVC, CodeIgniter 4) — version sécurisée
 
-Projet BTS SIO — option SLAM — Situation 5 — Groupe 4 — **Mattéo Martins**
+Projet BTS SIO — option SLAM — Situation 5.2 — Groupe 4 — **Mattéo Martins**
 Lycée Notre-Dame de la Paix, Ploemeur — année 2026-2027
 
 Application web permettant aux visiteurs médicaux du laboratoire Galaxy Swiss Bourdin
 de saisir et de consulter leurs fiches de frais, au service comptable de les valider
 et de les rembourser, et à un administrateur de gérer les comptes.
 
-Ce dépôt contient la **migration de l'application de 1ère année (PHP procédural) vers
-une architecture MVC** avec le framework CodeIgniter 4.
+Ce dépôt reprend l'application de la situation 5 (migration MVC sous CodeIgniter 4) et
+la **sécurise** pour une mise en ligne publique : un commit par faille traitée.
 
 ---
 
@@ -16,10 +16,8 @@ une architecture MVC** avec le framework CodeIgniter 4.
 
 | Dossier | Contenu |
 |---|---|
-| `gsb-mvc/` | L'application migrée (CodeIgniter 4.6) — **version livrée** |
-| `v1-1ere-annee/` | L'application de 1ère année en PHP procédural, conservée pour comparaison |
+| `gsb-mvc/` | L'application sécurisée (CodeIgniter 4.6) |
 | `SQL/` | Scripts de la base `gsbV2` : création des tables, jeu d'essai, comptes et droits |
-| `captures/` | Captures d'écran des deux versions (`v1/` et `v2/`) |
 
 ---
 
@@ -91,7 +89,14 @@ et mise en paiement) → **RB** (remboursée).
    database.admin.password  = ********
    ```
 
-4. **Droits** — `writable/` doit appartenir en écriture à l'utilisateur du serveur web :
+4. **Hachage des mots de passe du jeu d'essai** — le script d'insertion contient des mots de passe
+   en clair : les hacher une fois avec la commande fournie (dans `gsb-mvc/`) :
+
+   ```bash
+   php spark gsb:hacher-mdp
+   ```
+
+5. **Droits** — `writable/` doit appartenir en écriture à l'utilisateur du serveur web :
 
    ```bash
    chown -R www-data:www-data gsb-mvc/writable
@@ -101,6 +106,17 @@ et mise en paiement) → **RB** (remboursée).
 Le fichier `.env` n'est **pas** versionné : il contient les mots de passe de la base.
 
 ## Sécurité
+
+Mesures ajoutées dans cette version (situation 5.2) :
+
+- **Force brute** : connexion bloquée 15 minutes après 5 échecs (par login et adresse IP).
+- **Captcha** : calcul de vérification demandé après 3 échecs.
+- **Session** : nouvel identifiant à chaque connexion (contre la fixation de session), expiration après 30 minutes d'inactivité.
+- **Mots de passe** : plus aucune comparaison en clair ; règle de complexité à la création (12 caractères, majuscule, minuscule, chiffre, caractère spécial).
+- **CRLF** : retours à la ligne neutralisés avant écriture dans le journal.
+- **En-têtes HTTP** : filtre `secureheaders` activé (X-Frame-Options, X-Content-Type-Options, Referrer-Policy…).
+
+Mesures déjà présentes depuis la situation 5 :
 
 - Mots de passe stockés hachés (`password_hash` / `password_verify`), jamais en clair.
 - Requêtes préparées pour toutes les requêtes SQL.
@@ -113,6 +129,6 @@ Le fichier `.env` n'est **pas** versionné : il contient les mots de passe de la
 
 ## Recette
 
-Les 40 tests du cahier de recette (17 sur la base de données, 23 fonctionnels) ont été
-déroulés : tous sont conformes au résultat attendu. Le détail figure dans la partie 8 du
-dossier examen.
+Le cahier de recette (tests de non-régression et tests de sécurité, 27 cas) a été rejoué
+avant et après la sécurisation : 20 / 27 avant, **27 / 27 après**. Le détail figure dans le
+dossier « Les failles du Web ».
