@@ -220,17 +220,15 @@ class Controleur extends BaseController
     }
 
     /**
-     * Compare le mot de passe saisi avec celui enregistre en base.
-     * Les mots de passe sont normalement haches (password_hash) ; la
-     * comparaison directe reste possible pour les anciens comptes de test.
+     * Compare le mot de passe saisi avec l'empreinte enregistree en base.
+     * SECURITE (hachage) : seuls les mots de passe haches avec password_hash()
+     * (algorithme bcrypt) sont acceptes. L'ancienne comparaison en clair a ete
+     * supprimee : les mots de passe existants ont ete haches avec la commande
+     * « php spark gsb:hacher-mdp ».
      */
     private function motDePasseValide($mdpSaisi, $mdpEnBase)
     {
-        if (password_verify($mdpSaisi, $mdpEnBase)) {
-            return true;
-        }
-
-        return hash_equals($mdpEnBase, $mdpSaisi);
+        return password_verify($mdpSaisi, $mdpEnBase);
     }
 
     /**
